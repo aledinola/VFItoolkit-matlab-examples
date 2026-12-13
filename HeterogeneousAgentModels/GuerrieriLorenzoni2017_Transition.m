@@ -1,3 +1,5 @@
+clear,clc,close all
+
 % Guerrieri and Lorenzoni (2017): flexible-price equilibrium after a credit tightening.
 % Run this script with the VFI Toolkit on the MATLAB path and a supported GPU.
 
