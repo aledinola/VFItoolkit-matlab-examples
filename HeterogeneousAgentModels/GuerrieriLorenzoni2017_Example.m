@@ -1,6 +1,5 @@
 % Example based on Guerrieri & Lorenzoni (2017) - Credit Crises, Precautionary Savings, and the Liquidity Trap
-% Compute both stationary equilibria and the flexible-price transition with standard shooting.
-% Set runAnderson to true to compare Anderson with shooting. The figures use the shooting path.
+% Compute both stationary equilibria and the flexible-price transition.
 % For details of the model itself, see the original paper: https://ideas.repec.org/a/oup/qjecon/v132y2017i3p1427-1467..html
 %
 % Note: The values of the parameters reported in Table 1 GL2017 paper are not the actual parameters. 
@@ -22,7 +21,15 @@
 % a variables: b_it
 % z variables: theta_it, e_it
 
-runAnderson=false;
+%% Transition solver
+transitionSolver = "shooting"; % Choose "shooting", "anderson", or "both".
+% A single solver supplies the path used for the simulations and figures.
+% With "both", Anderson runs first, shooting starts from the same guess,
+% and the figures use the shooting path. Each solver prints its time and residual.
+mustBeTextScalar(transitionSolver);
+mustBeMember(transitionSolver, ["shooting", "anderson", "both"]);
+% Drop solver-specific results from earlier runs before saving this workspace.
+clear PricePath_Anderson GeneralEqmCondnPath_Anderson andersonOptions andersonSeconds andersonResidual shootingSeconds shootingResidual maxRateDifference
 
 %% Number of grid points
 n_d=31; % Endogenous labor
@@ -44,9 +51,8 @@ Params.psi=15.8819; % Coefficient on leisure in utility
 
 Params.pi_eu=0.0573; % Transition to unemployment (the last three comes from their code, not paper)
 Params.pi_ue=0.882; % Transition to employment
-% Note: you cannot change pi_eu or pi_ue without changing the return
-% function because the implied uncondtional probability of being unemployed
-% is hard coded there.
+% Both model functions use the calibrated unemployment share 0.0607 in taxes.
+% If the transition probabilities change, update that share in both functions.
 Params.rho=0.967; % Persistence of productivity shock (G&L2017 call this rho)
 Params.sigmasq_epsilon=0.017; % Variance of the shock to the log-AR(1) process on labour productivity.
 Params.tauchenq=2.1; % I have reverse engineered this value from the grid of GL2017 (copy of their grid is included in their codes). They themselves reverse engineered choice of roughly 2.1 so that the variance of the resulting process (variance of 12-state markov logz) is as close as possible to what it should be (variance of true AR(1) logz).
@@ -270,24 +276,18 @@ legend('Initial Steady State','Final Steady State');
 % saveas(gcf,['./SavedOutput/Graphs/GuerrieriLorenzoni_Figure4_GL2017.pdf'])
 
 %% Compute the transition path
-% For this we need the following extra objects: PricePathOld, PriceParamNames, ParamPath, ParamPathNames, T, V_final, StationaryDist_init
-% (already calculated V_final & StationaryDist_init above)
-
-% Number of time periods to allow for the transition (if you set T too low
-% it will cause problems, too high just means run-time will be longer).
+% Start from StationaryDist_initial and use V_final as the terminal value function.
+% Quarter T has the final stationary interest rate. Market clearing is tested in quarters 1 through T-1.
 T=150
 
-% We want to look at a one off unanticipated path of phi. ParamPath & PathParamNames are thus given by
-ParamPath.phi=Params.phi_final*ones(1,T); % ParamPath is matrix of size 'number of parameters that change over path'-by-T
-temp=linspace(Params.phi_initial,Params.phi_final,7); ParamPath.phi(1:6)=temp(2:7); % At t=0, is inital stationary distribution, then falls over the following 6 periods to equal 0.525, remains there
-% (the way ParamPath is set is designed to allow for a series of changes in the parameters)
+% Tighten the borrowing limit in six equal quarterly steps, then hold it at phi_final.
+ParamPath.phi=Params.phi_final*ones(1,T);
+temp=linspace(Params.phi_initial,Params.phi_final,7); ParamPath.phi(1:6)=temp(2:7);
 
-% We need to give an initial guess for the price path on interest rates
-PricePath0.r=[linspace(-0.01, p_eqm_final.r, floor(T/3)), p_eqm_final.r*ones(1,T-floor(T/3))]; % For each price/parameter that will be determined in general eqm over transition path PricePath0 is matrix of size 1-by-T
+% Both solvers start from the same guess for the quarterly interest-rate path.
+PricePath0.r=[linspace(-0.01, p_eqm_final.r, floor(T/3)), p_eqm_final.r*ones(1,T-floor(T/3))];
 
-% Rewrite the aggregate variable to be next period bonds rather than
-% current bonds as this is the actual timing of the decision which the
-% interest rate (r) effects
+% Next-period bond choices determine demand for newly issued bonds.
 FnsToEvaluate.Aprime = @(d, aprime,a,z) aprime; % Aggregate assets decisions
 
 % General equilibrium conditions (for the transition path)
@@ -304,7 +304,7 @@ transpathoptions.GEnewprice3.howtoupdate=... % a row is: GEcondn, price, add, fa
 % A small 'factor' will make the convergence to solution take longer, but too large a value will make it 
 % unstable (fail to converge). Technically this is the damping factor in a shooting algorithm.
 
-% NOTE TO SELF: 0.01 seems too big, 0.0001 may be too small. Might be better with 0.001
+% Both solvers use the same update factor for the benchmark.
 
 % Now just run the TransitionPath_InfHorz command (all of the other inputs
 % are things we had already had to define to be able to solve for the
@@ -318,8 +318,8 @@ vfoptionspath.divideandconquer=1;
 
 transpathoptions.toleranceGEcondns=1e-4;
 
-%% Optional flexible-price transition with Anderson acceleration
-if runAnderson
+%% Flexible-price transition with Anderson acceleration
+if transitionSolver == "anderson" || transitionSolver == "both"
     andersonOptions=transpathoptions;
     andersonOptions.GEnewprice=2;
     andersonOptions.GEnewprice2.howtoupdate=transpathoptions.GEnewprice3.howtoupdate;
@@ -333,20 +333,27 @@ if runAnderson
     fprintf('Anderson: %.6f s, max bond residual=%.12g\n',andersonSeconds,andersonResidual);
 end
 
-%% Flexible-price transition with standard shooting
-wait(gpuDevice);
-solveTimer=tic;
-[PricePath,GeneralEqmCondnPath]=TransitionPath_InfHorz(PricePath0, ParamPath, T, V_final, StationaryDist_initial, n_d, n_a, n_z, d_grid,a_grid,z_grid, pi_z, ReturnFn, FnsToEvaluate, TransPathGeneralEqmEqns, Params, DiscountFactorParamNames, transpathoptions, simoptions, vfoptionspath);
-wait(gpuDevice);
-shootingSeconds=toc(solveTimer);
-shootingResidual=gather(max(abs(GeneralEqmCondnPath.ZeroNetAssets)));
-fprintf('Shooting: %.6f s, max bond residual=%.12g\n',shootingSeconds,shootingResidual);
-if runAnderson
+%% Select the Anderson path or compute the shooting path
+if transitionSolver == "anderson"
+    PricePath=PricePath_Anderson;
+    GeneralEqmCondnPath=GeneralEqmCondnPath_Anderson;
+    transpathoptions=andersonOptions;
+else
+    wait(gpuDevice);
+    solveTimer=tic;
+    [PricePath,GeneralEqmCondnPath]=TransitionPath_InfHorz(PricePath0, ParamPath, T, V_final, StationaryDist_initial, n_d, n_a, n_z, d_grid,a_grid,z_grid, pi_z, ReturnFn, FnsToEvaluate, TransPathGeneralEqmEqns, Params, DiscountFactorParamNames, transpathoptions, simoptions, vfoptionspath);
+    wait(gpuDevice);
+    shootingSeconds=toc(solveTimer);
+    shootingResidual=gather(max(abs(GeneralEqmCondnPath.ZeroNetAssets)));
+    fprintf('Shooting: %.6f s, max bond residual=%.12g\n',shootingSeconds,shootingResidual);
+end
+if transitionSolver == "both"
     maxRateDifference=gather(max(abs(PricePath.r-PricePath_Anderson.r)));
     fprintf('Maximum absolute difference in quarterly rates: %.12g\n',maxRateDifference);
 end
 
-% Now that we have the transition, calculate the value and policy functions for the transition path
+% Evaluate the returned path even if the solver reached its iteration limit.
+% Use the reported bond-market residual to assess convergence.
 [VPath,PolicyPath]=ValueFnOnTransPath_InfHorz(PricePath, ParamPath, T, V_final, Policy_final, Params, n_d, n_a, n_z, d_grid, a_grid,z_grid, pi_z, DiscountFactorParamNames, ReturnFn, transpathoptions, vfoptionspath);
 % You can then use these to calculate the agent distribution for the transition path
 AgentDistPath=AgentDistOnTransPath_InfHorz(StationaryDist_initial, PricePath, ParamPath, PolicyPath, n_d, n_a, n_z, pi_z, T, Params, transpathoptions, simoptions);
@@ -354,9 +361,7 @@ AgentDistPath=AgentDistOnTransPath_InfHorz(StationaryDist_initial, PricePath, Pa
 save GL2017A.mat
 
 %% Figure 3
-% load ./SavedOutput/GuerrieriLorenzoni2017_initial.mat
-% load ./SavedOutput/GuerrieriLorenzoni2017_final.mat
-% load ./SavedOutput/GuerrieriLorenzoni2017_transpath1.mat 
+% To resume from the saved transition workspace, load GL2017A.mat.
 
 Fig3FnsToEvaluate.output = @(d, aprime,a,z) d*z; % y_it=n_it*theta_it Note that since gov budget is balanced every period it neither adds nor subtracts (unemployment benefits + interest payments on B=lump-sum tax revenue)
 Fig3FnsToEvaluate.debt = @(d, aprime,a,z) -a*(a<0); % debt is (minus of) negative assets
@@ -433,9 +438,7 @@ legend('General eqm response','Partial eqm response to debt limit reduction','Pa
 % EvalFnOnTransPath_AggVars_InfHorz(); actually the later could/should also be used
 % here, but want to show the different options available as part of VFI Toolkit.
 
-% For each of the four transition paths simulate 100 paths drawing from the relevant initial percentile, then take mean.
-% (Alternative would be a much bigger panel based on drawing from the actual inital stationary distribution, then 
-% just restrict panel based on percentiles and take means, but this would involve much more computation time)
+% Simulate one panel per initial wealth percentile along the selected price path.
 simoptions.numbersims=10^4;
 
 % We are going to want the values for consumption
@@ -447,30 +450,28 @@ assetdist=cumsum(sum(StationaryDist_initial,2));
 % prctilevalues_doublecheck=assetdist(prctileindexes); % should give [0.01,0.02, etc up to 1]
 
 % 1st percentile (note, the 1st percentile are going to be those closest to the borrowing constraint)
-% Set up the appropriate inital distribution and simulate a panel data set (over the transition) from this.
+% Normalize the stationary shock distribution conditional on each starting asset level.
 InitialDist_1stpercentile=zeros(n_a,n_z,'gpuArray');
-InitialDist_1stpercentile(prctileindexes(1),:)=StationaryDist_initial(prctileindexes(1),:)./sum(StationaryDist_initial(prctileindexes(1),:)); % Normalized version of agents holding the 1st-percentile amount of assets, I make sure they have the appropriate distribution over the exogenous shock dimension.
+InitialDist_1stpercentile(prctileindexes(1),:)=StationaryDist_initial(prctileindexes(1),:)./sum(StationaryDist_initial(prctileindexes(1),:));
 % Everything else is just completely standard
 AggVars_initial=EvalFnOnAgentDist_AggVars_InfHorz(InitialDist_1stpercentile, Policy_initial, Fig6FnsToEvaluate,Params, [],n_d, n_a, n_z, d_grid, a_grid,z_grid,simoptions);
 SimPanelValues=SimPanelValues_TransPath_InfHorz(PolicyPath,PricePath, ParamPath, T, InitialDist_1stpercentile, n_d, n_a, n_z, pi_z, d_grid,a_grid,z_grid, Fig6FnsToEvaluate, Params, transpathoptions, simoptions);
-% The line in the figure is just the mean for each time period of these (I am guessing), but expressed as 
-% percent deviation from steady state. [Not obvious if I should take mean and then percent deviation, or 
-% take percent deviation and then mean; have gone with the former.]
+% For each group, plot its mean consumption as a fractional change from its initial mean.
 Fig6_1stPercentileTrace=(mean(SimPanelValues.Consumption,2)-AggVars_initial.Consumption.Mean)/AggVars_initial.Consumption.Mean;
 
 % Now just repeat for 10th, 20th and 50th percentiles
 InitialDist_10thpercentile=zeros(n_a,n_z,'gpuArray');
-InitialDist_10thpercentile(prctileindexes(10),:)=StationaryDist_initial(prctileindexes(10),:)./sum(StationaryDist_initial(prctileindexes(10),:)); % Normalized version of agents holding the 1st-percentile amount of assets, I make sure they have the appropriate distribution over the exogenous shock dimension.
+InitialDist_10thpercentile(prctileindexes(10),:)=StationaryDist_initial(prctileindexes(10),:)./sum(StationaryDist_initial(prctileindexes(10),:));
 AggVars_initial=EvalFnOnAgentDist_AggVars_InfHorz(InitialDist_10thpercentile, Policy_initial, Fig6FnsToEvaluate,Params, [],n_d, n_a, n_z, d_grid, a_grid,z_grid,simoptions);
 SimPanelValues=SimPanelValues_TransPath_InfHorz(PolicyPath, PricePath, ParamPath, T, InitialDist_10thpercentile, n_d, n_a, n_z, pi_z, d_grid,a_grid,z_grid, Fig6FnsToEvaluate, Params, transpathoptions, simoptions);
 Fig6_10thPercentileTrace=(mean(SimPanelValues.Consumption,2)-AggVars_initial.Consumption.Mean)/AggVars_initial.Consumption.Mean;
 InitialDist_20thpercentile=zeros(n_a,n_z,'gpuArray');
-InitialDist_20thpercentile(prctileindexes(20),:)=StationaryDist_initial(prctileindexes(20),:)./sum(StationaryDist_initial(prctileindexes(20),:)); % Normalized version of agents holding the 1st-percentile amount of assets, I make sure they have the appropriate distribution over the exogenous shock dimension.
+InitialDist_20thpercentile(prctileindexes(20),:)=StationaryDist_initial(prctileindexes(20),:)./sum(StationaryDist_initial(prctileindexes(20),:));
 AggVars_initial=EvalFnOnAgentDist_AggVars_InfHorz(InitialDist_20thpercentile, Policy_initial, Fig6FnsToEvaluate,Params, [],n_d, n_a, n_z, d_grid, a_grid,z_grid,simoptions);
 SimPanelValues=SimPanelValues_TransPath_InfHorz(PolicyPath, PricePath, ParamPath, T, InitialDist_20thpercentile, n_d, n_a, n_z, pi_z, d_grid,a_grid,z_grid, Fig6FnsToEvaluate, Params, transpathoptions, simoptions);
 Fig6_20thPercentileTrace=(mean(SimPanelValues.Consumption,2)-AggVars_initial.Consumption.Mean)/AggVars_initial.Consumption.Mean;
 InitialDist_50thpercentile=zeros(n_a,n_z,'gpuArray');
-InitialDist_50thpercentile(prctileindexes(50),:)=StationaryDist_initial(prctileindexes(50),:)./sum(StationaryDist_initial(prctileindexes(50),:)); % Normalized version of agents holding the 1st-percentile amount of assets, I make sure they have the appropriate distribution over the exogenous shock dimension.
+InitialDist_50thpercentile(prctileindexes(50),:)=StationaryDist_initial(prctileindexes(50),:)./sum(StationaryDist_initial(prctileindexes(50),:));
 AggVars_initial=EvalFnOnAgentDist_AggVars_InfHorz(InitialDist_50thpercentile, Policy_initial, Fig6FnsToEvaluate,Params, [],n_d, n_a, n_z, d_grid, a_grid,z_grid,simoptions);
 SimPanelValues=SimPanelValues_TransPath_InfHorz(PolicyPath, PricePath, ParamPath, T, InitialDist_50thpercentile, n_d, n_a, n_z, pi_z, d_grid,a_grid,z_grid, Fig6FnsToEvaluate, Params, transpathoptions, simoptions);
 Fig6_50thPercentileTrace=(mean(SimPanelValues.Consumption,2)-AggVars_initial.Consumption.Mean)/AggVars_initial.Consumption.Mean;
