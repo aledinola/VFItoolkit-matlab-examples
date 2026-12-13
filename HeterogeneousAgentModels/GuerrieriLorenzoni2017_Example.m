@@ -1,5 +1,6 @@
 % Example based on Guerrieri & Lorenzoni (2017) - Credit Crises, Precautionary Savings, and the Liquidity Trap
 % Compute both stationary equilibria and the flexible-price transition.
+% Run GuerrieriLorenzoni2017_Transition for the refined-grid Anderson solution.
 % For details of the model itself, see the original paper: https://ideas.repec.org/a/oup/qjecon/v132y2017i3p1427-1467..html
 %
 % Note: The values of the parameters reported in Table 1 GL2017 paper are not the actual parameters. 
