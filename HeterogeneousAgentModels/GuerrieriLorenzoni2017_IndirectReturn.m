@@ -1,8 +1,24 @@
 function [value,hours]=GuerrieriLorenzoni2017_IndirectReturn(ap,a,z,r,gamma,psi,eta,phi,v,B,Bprime,omega,nhours)
-% Maximize the example's one-period return over an equally spaced hours grid.
+% GUERRIERILORENZONI2017_INDIRECTRETURN Maximize period utility conditional on bond choice.
 %
-% Inputs match the example's return, with the number of hours points replacing d.
-% Outputs are the conditional maximum and the hours attaining it.
+% INPUTS:
+% ap:     Scalar next-quarter bond holdings.
+% a:      Scalar current bond holdings.
+% z:      Scalar labor productivity, zero for an unemployed household.
+% r:      Scalar quarterly net interest rate.
+% gamma:  Scalar curvature of utility from consumption.
+% psi:    Scalar weight on utility from leisure.
+% eta:    Scalar curvature of utility from leisure.
+% phi:    Scalar borrowing limit, with feasible bonds satisfying ap >= -phi.
+% v:      Scalar quarterly unemployment benefit.
+% B:      Scalar government bonds maturing this quarter.
+% Bprime: Scalar government bonds issued this quarter.
+% omega:  Scalar leisure-utility adjustment, zero under flexible prices.
+% nhours: Scalar number of equally spaced hours choices on [0,1].
+%
+% OUTPUTS:
+% value: Scalar maximum period utility, or -Inf if the bond choice is infeasible.
+% hours: Scalar selected hours. Ties between the two candidates favor lower hours.
 
 q=1/(1+r);
 net=a-0.0607*v-B+q*Bprime+v*(z==0)-q*ap;
